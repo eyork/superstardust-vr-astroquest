@@ -44,7 +44,11 @@ option(ENABLE_SYSTEM_LIBRARIES "Enable building against system libraries" OFF)
 option(ENABLE_FEX_GUEST_CPU "Build the native ARM64 FEXCore guest CPU backend" OFF)
 # The headset of the machine the emulator runs on, through that machine's OpenXR runtime
 # (Virtual Desktop, SteamVR, ...): where the frames of an emulated PlayStation VR are shown.
-cmake_dependent_option(ENABLE_OPENXR "Show the emulated headset's frames in a headset of this machine" ON "WIN32 OR CMAKE_SYSTEM_NAME STREQUAL \"Linux\";NOT ENABLE_BACHATA_RUNTIME" OFF)
+# stardust: opt-in for macOS only. The host still uses the v1 Vulkan enable queries;
+# the XR_KHR_vulkan_enable2 migration is planned in ../MAC_XR_PLAN.md, not done here.
+# Default OFF keeps the flat Mac build and Windows/Linux VR exactly as they were.
+option(STARDUST_ENABLE_MAC_OPENXR "Build the in-process OpenXR host on macOS (experimental)" OFF)
+cmake_dependent_option(ENABLE_OPENXR "Show the emulated headset's frames in a headset of this machine" ON "WIN32 OR CMAKE_SYSTEM_NAME STREQUAL \"Linux\" OR (APPLE AND STARDUST_ENABLE_MAC_OPENXR);NOT ENABLE_BACHATA_RUNTIME" OFF)
 set(FEXCORE_GUEST_CPU_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/runtime/sources/fex" CACHE PATH
     "Checked-out FEX source directory for the FEXCore guest CPU backend")
 set(FEXCORE_GUEST_CPU_BUILD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/runtime/build/fexcore-smoke-build" CACHE PATH

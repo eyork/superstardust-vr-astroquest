@@ -42,6 +42,10 @@
 #define XR_USE_PLATFORM_WIN32
 #endif
 #define XR_USE_GRAPHICS_API_VULKAN
+// stardust: The Vulkan interop here is XR_KHR_vulkan_enable (v1) throughout: the
+// requirements/extension queries, xrGetVulkanGraphicsDeviceKHR and XrGraphicsBindingVulkanKHR.
+// The runtime-agnostic XR_KHR_vulkan_enable2 migration is designed (with exact call sites and
+// a capability-check layer) in AstroQuest/MAC_XR_PLAN.md. No behavior changes here.
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 
@@ -64,6 +68,9 @@ constexpr u32 MinFrameSize = 64;
 /// enabled whenever a runtime is there, so that a headset that turns up after the renderer has
 /// made its device (the player starts the game first and puts the headset on then) can still be
 /// drawn to; what the runtime itself asks for comes on top once it can be asked.
+// stardust: These are *candidates* only: the renderer sanitizes them against what the driver
+// actually offers (vk_platform.cpp GetInstanceExtensions, vk_instance.cpp add_extension). They
+// are not imported/exported by this host, so there is no Win32 HANDLE sharing in the frame path.
 constexpr const char* UsualInstanceExtensions[] = {
     "VK_KHR_get_physical_device_properties2",
     "VK_KHR_external_memory_capabilities",
