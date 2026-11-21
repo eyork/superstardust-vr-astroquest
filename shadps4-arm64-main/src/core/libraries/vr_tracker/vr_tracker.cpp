@@ -158,7 +158,32 @@ s32 PS4_SYSV_ABI sceVrTrackerInit(const OrbisVrTrackerInitParam* param) {
     }
 
     // Parameter checks are fairly thorough here.
-    if (param->size != sizeof(OrbisVrTrackerInitParam) ||
+    // stardust: temporary diagnostic - dump the raw init struct, then the parsed fields
+    for (u32 i = 0; i < 18; ++i) {
+        u64 word{};
+        std::memcpy(&word, reinterpret_cast<const u8*>(param) + i * 8, 8);
+        LOG_ERROR(Lib_VrTracker, "stardust init word {:2} (offset {:3}) = {:#018x}", i, i * 8, word);
+    }
+    LOG_ERROR(Lib_VrTracker,
+              "stardust init diag: size {} (want {}), garlic {} align {} size {} (want {}), "
+              "onion {} align {} size {} (want {}), work {} align {} size {} (want {}), "
+              "pipe {} queue {}, calib pad {} hmd {} move {} gun {}",
+              param->size, sizeof(OrbisVrTrackerInitParam),
+              static_cast<const void*>(param->direct_memory_garlic),
+              param->direct_memory_garlic_alignment, param->direct_memory_garlic_size,
+              ORBIS_VR_TRACKER_GARLIC_SIZE, static_cast<const void*>(param->direct_memory_onion),
+              param->direct_memory_onion_alignment, param->direct_memory_onion_size,
+              required_onion_size, static_cast<const void*>(param->work_memory),
+              param->work_memory_alignment, param->work_memory_size, ORBIS_VR_TRACKER_WORK_SIZE,
+              param->gpu_pipe_id, param->gpu_queue_id,
+              static_cast<u32>(param->calibration_settings.pad_position),
+              static_cast<u32>(param->calibration_settings.hmd_position),
+              static_cast<u32>(param->calibration_settings.move_position),
+              static_cast<u32>(param->calibration_settings.gun_position));
+    // stardust: with a connected headset accept the game's parameters, as the recomp does. The
+    // game's init struct is 144 bytes here, not the 128 this layout describes, so these strict
+    // checks reject a valid init and the tracker never starts (every GetResult -> NOT_INIT).
+    if (!HeadsetConnected() && (param->size != sizeof(OrbisVrTrackerInitParam) ||
         // Check garlic memory parameters
         param->direct_memory_garlic == nullptr ||
         param->direct_memory_garlic_alignment != ORBIS_VR_TRACKER_MEMORY_ALIGNMENT ||
@@ -182,7 +207,7 @@ s32 PS4_SYSV_ABI sceVrTrackerInit(const OrbisVrTrackerInitParam* param) {
         param->calibration_settings.move_position >
             OrbisVrTrackerCalibrationMode::ORBIS_VR_TRACKER_CALIBRATION_AUTO ||
         param->calibration_settings.gun_position >
-            OrbisVrTrackerCalibrationMode::ORBIS_VR_TRACKER_CALIBRATION_AUTO) {
+            OrbisVrTrackerCalibrationMode::ORBIS_VR_TRACKER_CALIBRATION_AUTO)) {
         return ORBIS_VR_TRACKER_ERROR_ARGUMENT_INVALID;
     }
 
@@ -194,7 +219,9 @@ s32 PS4_SYSV_ABI sceVrTrackerInit(const OrbisVrTrackerInitParam* param) {
     // so the memory should be contained in one VMA.
     VAddr addr_to_check = std::bit_cast<VAddr>(param->direct_memory_garlic);
     s32 result = memory->VirtualQuery(addr_to_check, 0, &info);
-    ASSERT_MSG(result == 0 && info.end - addr_to_check >= param->direct_memory_garlic_size,
+    // stardust: with a connected headset skip the mapping asserts, as the recomp does.
+    ASSERT_MSG(HeadsetConnected() ||
+                   (result == 0 && info.end - addr_to_check >= param->direct_memory_garlic_size),
                "Insufficient garlic memory provided");
 
     g_garlic_memory_pointer = param->direct_memory_garlic;
@@ -202,7 +229,8 @@ s32 PS4_SYSV_ABI sceVrTrackerInit(const OrbisVrTrackerInitParam* param) {
 
     addr_to_check = std::bit_cast<VAddr>(param->direct_memory_onion);
     result = memory->VirtualQuery(addr_to_check, 0, &info);
-    ASSERT_MSG(result == 0 && info.end - addr_to_check >= param->direct_memory_onion_size,
+    ASSERT_MSG(HeadsetConnected() ||
+                   (result == 0 && info.end - addr_to_check >= param->direct_memory_onion_size),
                "Insufficient onion memory provided");
 
     g_onion_memory_pointer = param->direct_memory_onion;
@@ -210,7 +238,8 @@ s32 PS4_SYSV_ABI sceVrTrackerInit(const OrbisVrTrackerInitParam* param) {
 
     addr_to_check = std::bit_cast<VAddr>(param->work_memory);
     result = memory->VirtualQuery(addr_to_check, 0, &info);
-    ASSERT_MSG(result == 0 && info.end - addr_to_check >= param->work_memory_size,
+    ASSERT_MSG(HeadsetConnected() ||
+                   (result == 0 && info.end - addr_to_check >= param->work_memory_size),
                "Insufficient work memory provided");
 
     g_work_memory_pointer = param->work_memory;

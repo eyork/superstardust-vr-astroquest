@@ -303,13 +303,12 @@ void PipelineCache::WarmUp() {
         return;
     }
 
-#ifdef ENABLE_BACHATA_RUNTIME
-    // Cached Shader::Info / pipeline keys can embed guest pointers. Reloading
-    // them under FEX SIGSEGVs the host (Driveclub CUSA00093: read 0x6fc40c3ee0
-    // immediately after swapchain + ImGui init). Compile on demand instead.
+    // stardust: always skip the warm-up. Shader::Info is written as raw bytes and its
+    // boost::small_vector members keep self-pointers, so reloading a record from an earlier
+    // process segfaults in WarmUp (CUSA05951, 0xc0000005 right after BACHATA_IMGUI_READY).
+    // Shaders compile on demand instead. Root fix: serialize the lists element-wise.
     std::fprintf(stderr, "BACHATA_PIPELINE_WARMUP_SKIP\n");
     return;
-#endif
 
     Storage::DataBase::Instance().Open();
 
