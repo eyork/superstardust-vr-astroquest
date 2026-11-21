@@ -34,6 +34,7 @@
 #include "input/pad_source.h"
 #include "input/scripted_input.h"
 #include "input/pad_gestures.h"
+#include "common/elf_info.h" // stardust: game serial, for the right-stick mapping below
 #include "input/stick_finger.h"
 #include "input/view_turn.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -1289,8 +1290,17 @@ struct OpenXrHost::Impl {
             return value < 0.12f ? 0 : static_cast<int>(std::lround(value * 255.0f));
         };
         // A stick pushed away from the player says +1 here, and 0 on a gamepad.
+        // stardust: Super Stardust (CUSA05951) fires with the right analog stick, so there the
+        // right thumbstick drives it; other titles keep the right stick on the touchpad only.
+        const bool stardust_right_stick =
+            Common::ElfInfo::Instance().GameSerial() == "CUSA05951";
         const std::array<int, 6> axes{
-            axis(move.x), axis(-move.y), 128, 128, trigger(left_trigger), trigger(right_trigger),
+            axis(move.x),
+            axis(-move.y),
+            stardust_right_stick ? axis(finger.x) : 128,
+            stardust_right_stick ? axis(-finger.y) : 128,
+            trigger(left_trigger),
+            trigger(right_trigger),
         };
         // (The trigger buttons follow from the axes where they are applied.)
         if (axes[4] > 0) {
