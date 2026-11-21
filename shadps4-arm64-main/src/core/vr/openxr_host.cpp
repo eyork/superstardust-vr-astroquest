@@ -1573,6 +1573,30 @@ struct OpenXrHost::Impl {
                     if (XR_SUCCEEDED(result)) {
                         session_running = true;
                         accepting = true;
+                        // stardust: the headset's own per-eye sizes, for choosing the eye size.
+                        {
+                            uint32_t view_count = 0;
+                            xrEnumerateViewConfigurationViews(
+                                instance, system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 0,
+                                &view_count, nullptr);
+                            std::vector<XrViewConfigurationView> sizes(
+                                view_count, {XR_TYPE_VIEW_CONFIGURATION_VIEW});
+                            if (view_count > 0 &&
+                                XR_SUCCEEDED(xrEnumerateViewConfigurationViews(
+                                    instance, system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,
+                                    view_count, &view_count, sizes.data()))) {
+                                for (uint32_t eye = 0; eye < view_count; ++eye) {
+                                    LOG_INFO(Core_Vr,
+                                             "stardust: view {} recommended {}x{}, maximum {}x{}, "
+                                             "{} samples",
+                                             eye, sizes[eye].recommendedImageRectWidth,
+                                             sizes[eye].recommendedImageRectHeight,
+                                             sizes[eye].maxImageRectWidth,
+                                             sizes[eye].maxImageRectHeight,
+                                             sizes[eye].recommendedSwapchainSampleCount);
+                                }
+                            }
+                        }
                         // Nothing but the controller is at hand for resetting the view.
                         Runtime::Instance().EnableViewGestures(true);
                     } else {

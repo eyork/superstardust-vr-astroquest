@@ -23,6 +23,7 @@
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "common/path_util.h"
+#include "common/sha256.h"
 #include "core/emulator_settings.h"
 #include "core/known_title.h"
 #include "core/known_title_builds.h"
@@ -50,6 +51,115 @@ bool IsThisTitle() {
     const std::string_view serial = Common::ElfInfo::Instance().GameSerial();
     return serial == "CUSA12392" || serial == "CUSA12431";
 }
+
+// stardust: Super Stardust Ultra VR (CUSA05951, eboot 1.00 only) runs its main loop on its frame
+// clock: the clock object (the global at image +0x9b6250) gives the update step, 1/rate, and the
+// loop runs one update per step in real time, then waits out the display interval (+0x14). The
+// game sets 59.94 at boot, which caps it at 60 frames a second. The recomp's runtime_game.c moves
+// it through set_fps (vtable slot 3, 0x53fe40); here the same fields are written directly:
+// target at +8, step at +0xc, display rate at +0x10, interval at +0x14. The recomp's notes give
+// +0x10/+0x14 as the display rate and interval; they are checked against 59.94 before anything
+// is written. Only the image of CUSA05951 is touched: the clock's vtable must lie in the image's
+// read-only data and have set_fps in slot 3, else nothing is written.
+namespace {
+constexpr u64 StardustClock = 0x9b6250;
+constexpr u64 StardustDataBegin = 0x6e8000;
+constexpr u64 StardustDataEnd = 0x714000;
+constexpr u64 StardustSetFps = 0x53fe40;
+constexpr float StardustRate = 90.0f;
+constexpr double StardustGameRate = 59.94;
+
+// stardust: the image of CUSA05951 once loaded (0 for every other title).
+std::atomic<VAddr> stardust_base{};
+
+bool IsStardust() {
+    return Common::ElfInfo::Instance().GameSerial() == "CUSA05951";
+}
+
+// stardust: called at each submitted frame; sets the clock to StardustRate once the game has
+// set its own 59.94 (before that the target is still FLT_MIN and nothing is written).
+void StardustSetFrameRate() {
+    const VAddr base = stardust_base.load(std::memory_order_acquire);
+    if (base == 0) {
+        return;
+    }
+    float* const clock = *reinterpret_cast<float**>(base + StardustClock);
+    if (clock == nullptr) {
+        return;
+    }
+    void** const vtable = *reinterpret_cast<void***>(clock);
+    const VAddr vtable_addr = reinterpret_cast<VAddr>(vtable);
+    if (vtable_addr < base + StardustDataBegin || vtable_addr >= base + StardustDataEnd ||
+        reinterpret_cast<VAddr>(vtable[3]) != base + StardustSetFps) {
+        return;
+    }
+    const float target = clock[2];
+    if (target == StardustRate || !(target > 59.0f && target < 60.5f)) {
+        return;
+    }
+    // The display rate and interval the game made for 59.94 (checked: they follow its target).
+    if (std::abs(clock[4] - static_cast<float>(StardustGameRate)) > 0.01f ||
+        std::abs(clock[5] - static_cast<float>(1.0 / StardustGameRate)) > 0.0001f) {
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            LOG_WARNING(Core, "stardust: the frame clock's display fields are not as expected; "
+                              "the game stays at 59.94");
+        }
+        return;
+    }
+    clock[2] = StardustRate;
+    clock[3] = static_cast<float>(1.0 / StardustRate);
+    clock[4] = StardustRate;
+    clock[5] = static_cast<float>(1.0 / StardustRate);
+    LOG_INFO(Core, "stardust: frame clock set to {:.0f} updates a second", StardustRate);
+}
+
+// stardust: the size of each eye in VR, 2560x2880 (the pair 5120x2880, 16:9; the headset
+// recommends 3400x3468 per eye). It is the packed h<<32|w immediate of the
+// movabs (rax) at VA 0x55782e (its immediate is at 0x557830; the opcode bytes are not changed).
+// The flat render constants (0x41ee1b, 0x556899, 0x2623ca, 0x2623d5) are left as they are.
+// Gated by the eboot's SHA-256 (eboot 1.00) and by the bytes at the site (Builds::Apply refuses
+// the change if they differ). Runs once, when the image is loaded, before the game's code.
+constexpr u64 StardustEyeWidth = 2560; // stardust: was 1280
+constexpr u64 StardustEyeHeight = 2880; // stardust: was 1440
+constexpr const char* StardustEbootSha256 =
+    "4a89c3e1c9663de0a411a446207348c5689a165a7a9afec958e79dfe674ebbc9";
+
+// stardust: whether eboot.bin in the game folder is the 1.00 build (8 MB; hashed once at load).
+bool StardustEbootIsKnown() {
+    std::ifstream file(Common::ElfInfo::Instance().GetGameFolder() / "eboot.bin",
+                       std::ios::binary);
+    if (!file) {
+        return false;
+    }
+    sha256::SHA256 hasher;
+    std::vector<char> buffer(1 << 20);
+    while (file) {
+        file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        hasher.update(buffer.data(), static_cast<size_t>(file.gcount()));
+    }
+    return sha256::SHA256::Hex(hasher.final()) == StardustEbootSha256;
+}
+
+// stardust: sets each eye to StardustEyeWidth x StardustEyeHeight in the image (the 8 bytes at
+// 0x557830: 1080 << 32 | 960 before, the new packed size after).
+void StardustSetEyeSize(std::span<u8> image) {
+    constexpr u64 Size1080x960 = 0x00000438000003c0; // 960 | 1080 << 32, as eboot 1.00 has it
+    const u64 size = StardustEyeHeight << 32 | StardustEyeWidth;
+    const std::array<Builds::Change, 1> changes{{
+        {0x557830, Size1080x960, size, 8},
+    }};
+    if (const Builds::Change* unexpected = Builds::Apply(image, changes); unexpected != nullptr) {
+        LOG_WARNING(Core,
+                    "stardust: the image does not hold {:#x} at {:#x} as eboot 1.00 has it: the "
+                    "eyes are left at 960x1080",
+                    unexpected->was, unexpected->at);
+        return;
+    }
+    LOG_INFO(Core, "stardust: the eyes are {}x{}", StardustEyeWidth, StardustEyeHeight);
+}
+} // namespace
 
 using Builds::ConsoleSizes;
 using Builds::FirstHeadsetLevel;
@@ -1357,6 +1467,7 @@ void OnControllerRead() {
 }
 
 void OnFrameSubmitted() {
+    // StardustSetFrameRate(); // stardust: disabled - 90 fps made the headset view black; back to 60
     const Build* const build = known_build.load(std::memory_order_acquire);
     if (build == nullptr) {
         return;
@@ -1540,6 +1651,22 @@ void Prepare() {
 }
 
 void OnGameLoaded(VAddr base, u64 size) {
+    // stardust: remembered for the frame clock (StardustSetFrameRate); nothing else is done here.
+    if (IsStardust()) {
+        stardust_base.store(base, std::memory_order_release);
+        // stardust: the eye size, only for the 1.00 eboot (its hash checked first).
+        if (StardustEbootIsKnown()) {
+            StardustSetEyeSize(
+                std::span<u8>{reinterpret_cast<u8*>(base), static_cast<size_t>(size)});
+        } else {
+            LOG_WARNING(Core, "stardust: eboot.bin is not the 1.00 build: the eyes are left at "
+                              "960x1080");
+        }
+        LOG_INFO(Core, "stardust: image at {:#x}; its frame clock is set to {:.0f} once the game "
+                       "has set it",
+                 base, StardustRate);
+        return;
+    }
     if (!IsThisTitle()) {
         return;
     }
