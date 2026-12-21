@@ -162,8 +162,9 @@ void StardustSetEyeSize(std::span<u8> image) {
 
 // stardust: VR-only experiment. The flat render size immediates (movabs 1920x1080, opcode 48 b8
 // at 0x41ee1b and 0x556899, the 8-byte immediate two bytes on) become 2560x1440. Only these two
-// sites: 0x2623ca and 0x2623d5 are left as they are. Gated like StardustSetEyeSize (eboot 1.00
-// SHA-256, and the bytes at each site checked before anything is written).
+// sites here; the descriptor at 0x2623ca/0x2623d5 is StardustSetViewSizes. Gated like
+// StardustSetEyeSize (eboot 1.00 SHA-256, and the bytes at each site checked before anything is
+// written).
 void StardustSetSceneSize(std::span<u8> image) {
     constexpr u64 Scene1920x1080 = 0x0000043800000780; // 1920 | 1080 << 32, as eboot 1.00 has it
     constexpr u64 Scene2560x1440 = 0x000005a000000a00; // 2560 | 1440 << 32
@@ -179,6 +180,25 @@ void StardustSetSceneSize(std::span<u8> image) {
         return;
     }
     LOG_INFO(Core, "stardust: the scene target is 2560x1440 (VR experiment)");
+}
+
+// stardust: VR-only experiment. The second of the two descriptor pairs built at rsp+0x370 (the
+// first, 2560x720, is left alone): width at 0x2623dc (movl $0x780 -> $0xa00, 1920 -> 2560) and
+// height at 0x2623d1 (movl $0x438 -> $0x5a0, 1080 -> 1440). Each is a 4-byte immediate, so each
+// is checked on its own. Gated like StardustSetSceneSize.
+void StardustSetViewSizes(std::span<u8> image) {
+    const std::array<Builds::Change, 2> changes{{
+        {0x2623d1, 0x438, 0x5a0, 4}, // stardust: height 1080 -> 1440
+        {0x2623dc, 0x780, 0xa00, 4}, // stardust: width 1920 -> 2560
+    }};
+    if (const Builds::Change* unexpected = Builds::Apply(image, changes); unexpected != nullptr) {
+        LOG_WARNING(Core,
+                    "stardust: the image does not hold {:#x} at {:#x} as eboot 1.00 has it: the "
+                    "view descriptor is left at 1920x1080",
+                    unexpected->was, unexpected->at);
+        return;
+    }
+    LOG_INFO(Core, "stardust: the view descriptor is 2560x1440 (VR experiment)");
 }
 } // namespace
 
@@ -1680,6 +1700,7 @@ void OnGameLoaded(VAddr base, u64 size) {
             const std::span<u8> image{reinterpret_cast<u8*>(base), static_cast<size_t>(size)};
             StardustSetEyeSize(image);
             StardustSetSceneSize(image); // stardust: VR-only experiment, uncommitted
+            StardustSetViewSizes(image); // stardust: VR-only experiment, uncommitted
         } else {
             LOG_WARNING(Core, "stardust: eboot.bin is not the 1.00 build: the eyes are left at "
                               "960x1080");
