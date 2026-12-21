@@ -1347,10 +1347,15 @@ HmdFrames Presenter::PrepareHmdFrame(std::span<const AmdGpu::Image, 2> eye_textu
     // The eyes' pictures are shown far larger than they are drawn (a headset's display has
     // several pixels for each of theirs), which blurs them: SHADPS4_VR_SHARPEN=<0..1> sharpens
     // them on the way by that much.
+    // stardust: Super Stardust (CUSA05951) draws its eyes at the headset's size with no upscale
+    // (no FSR path: TitleUpscale is gated to the other title), so its picture is sharpened by
+    // default too, at 0.3; SHADPS4_VR_SHARPEN still overrides it, 0 to turn it off.
     static const float sharpen = [] {
         const char* value = std::getenv("SHADPS4_VR_SHARPEN");
-        return value != nullptr ? std::clamp(static_cast<float>(std::atof(value)), 0.0f, 1.0f)
-                                : 0.0f;
+        if (value != nullptr) {
+            return std::clamp(static_cast<float>(std::atof(value)), 0.0f, 1.0f);
+        }
+        return Common::ElfInfo::Instance().GameSerial() == "CUSA05951" ? 0.3f : 0.0f;
     }();
     auto hmd_settings = pp_settings;
     hmd_settings.sharpen = sharpen;
