@@ -68,6 +68,9 @@ constexpr u64 StardustDataEnd = 0x714000;
 constexpr u64 StardustSetFps = 0x53fe40;
 constexpr float StardustRate = 90.0f;
 constexpr double StardustGameRate = 59.94;
+// stardust: the renderer's per-frame scene step (a float global; the only two loads of it are the
+// renderer's at 0x422e1a and 0x422e80, found by scanning eboot 1.00). It is 1/59.94 at boot.
+constexpr u64 StardustSceneStep = 0x5b90f4;
 
 // stardust: the image of CUSA05951 once loaded (0 for every other title).
 std::atomic<VAddr> stardust_base{};
@@ -112,6 +115,8 @@ void StardustSetFrameRate() {
     clock[3] = static_cast<float>(1.0 / StardustRate);
     clock[4] = StardustRate;
     clock[5] = static_cast<float>(1.0 / StardustRate);
+    // stardust: the scene step follows the rate (menu animations would run 1.5x fast otherwise).
+    *reinterpret_cast<float*>(base + StardustSceneStep) = static_cast<float>(1.0 / StardustRate);
     LOG_INFO(Core, "stardust: frame clock set to {:.0f} updates a second", StardustRate);
 }
 
@@ -1467,7 +1472,7 @@ void OnControllerRead() {
 }
 
 void OnFrameSubmitted() {
-    // StardustSetFrameRate(); // stardust: disabled - 90 fps made the headset view black; back to 60
+    StardustSetFrameRate(); // stardust: enabled again for the 90 fps test (StardustRate)
     const Build* const build = known_build.load(std::memory_order_acquire);
     if (build == nullptr) {
         return;
