@@ -159,6 +159,28 @@ void StardustSetEyeSize(std::span<u8> image) {
     }
     LOG_INFO(Core, "stardust: the eyes are {}x{}", StardustEyeWidth, StardustEyeHeight);
 }
+
+// stardust: the main scene render target. The immediates (movabs 1920x1080, opcode 48 b8 at
+// 0x41ee1b and 0x556899, the 8-byte immediate two bytes on) become 2560x1440. This also sizes the
+// flat output and the post-processing input, so it applies in flat and VR mode alike. Only these
+// two sites: 0x2623ca and 0x2623d5 are left as they are. Gated like StardustSetEyeSize (eboot 1.00
+// SHA-256, and the bytes at each site checked before anything is written).
+void StardustSetSceneSize(std::span<u8> image) {
+    constexpr u64 Scene1920x1080 = 0x0000043800000780; // 1920 | 1080 << 32, as eboot 1.00 has it
+    constexpr u64 Scene2560x1440 = 0x000005a000000a00; // 2560 | 1440 << 32
+    const std::array<Builds::Change, 2> changes{{
+        {0x41ee1d, Scene1920x1080, Scene2560x1440, 8},
+        {0x55689b, Scene1920x1080, Scene2560x1440, 8},
+    }};
+    if (const Builds::Change* unexpected = Builds::Apply(image, changes); unexpected != nullptr) {
+        LOG_WARNING(Core,
+                    "stardust: the image does not hold {:#x} at {:#x} as eboot 1.00 has it: the "
+                    "scene is left at 1920x1080",
+                    unexpected->was, unexpected->at);
+        return;
+    }
+    LOG_INFO(Core, "stardust: the scene target is 2560x1440");
+}
 } // namespace
 
 using Builds::ConsoleSizes;
@@ -1656,8 +1678,9 @@ void OnGameLoaded(VAddr base, u64 size) {
         stardust_base.store(base, std::memory_order_release);
         // stardust: the eye size, only for the 1.00 eboot (its hash checked first).
         if (StardustEbootIsKnown()) {
-            StardustSetEyeSize(
-                std::span<u8>{reinterpret_cast<u8*>(base), static_cast<size_t>(size)});
+            const std::span<u8> image{reinterpret_cast<u8*>(base), static_cast<size_t>(size)};
+            StardustSetEyeSize(image);
+            StardustSetSceneSize(image); // stardust: main scene target, flat and VR
         } else {
             LOG_WARNING(Core, "stardust: eboot.bin is not the 1.00 build: the eyes are left at "
                               "960x1080");
